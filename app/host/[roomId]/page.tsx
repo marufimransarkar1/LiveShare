@@ -2,17 +2,9 @@
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { io, Socket } from "socket.io-client";
-import {
-  Camera,
-  CameraOff,
-  Upload,
-  Square,
-  Users,
-  MessageSquare,
-  Send,
-  Radio,
-} from "lucide-react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { Camera, CameraOff, Upload, Square, Users, MessageSquare, Send, Radio } from "lucide-react";
+import { getRtcConfig, getSupabaseBrowserClient } from "@/lib/realtime";
 
 interface CommentItem {
   id: string;
@@ -30,6 +22,15 @@ function HostRoomContent() {
     Array.isArray(rawRoomId) ? rawRoomId[0] || "live-studio-1" : rawRoomId || "live-studio-1"
   );
 
+  const clientIdRef = useRef<string>("");
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fileVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fileUrlRef = useRef<string | null>(null);
+
   const [mode, setMode] = useState<SourceMode>("off");
   const [viewerCount, setViewerCount] = useState(0);
   const [status, setStatus] = useState("Connecting...");
@@ -37,56 +38,55 @@ function HostRoomContent() {
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [commentInput, setCommentInput] = useState("");
 
-  const socketRef = useRef<Socket | null>(null);
-  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());;
-  const localStreamRef = useRef<MediaStream | null>(null);
-  const camStreamRef = useRef<MediaStream | null>(null);
-  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
-  const fileVideoRef = useRef<HTMLVideoElement | null>(null);
-  const fileUrlRef = useRef<string | null>(null);
-
   const createPeerForViewer = async (viewerId: string, stream: MediaStream) => {
-    const socket = socketRef.current;
-    if (!socket) return;
+    const channel = channelRef.current;
+    if (!channel) return;
 
-    const existing = peerConnectionsRef.current.get(viewerId);
-    if (existing) {
-      existing.close();
-      peerConnectionsRef.current.delete(viewerId);
-    }
-
-    const pc = new RTCPeerConnection();
+    peerConnectionsRef.current.get(viewerId)?.close();
+    const pc = new RTCPeerConnection(getRtcConfig());
     peerConnectionsRef.current.set(viewerId, pc);
 
-    stream.getTracks().forEach((track) => {
-      pc.addTrack(track, stream);
-    });
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
-        socket.emit("webrtc-ice", { to: viewerId, candidate: event.candidate });
+        channel.send({
+          type: "broadcast",
+          event: "webrtc-ice",
+          payload: {
+            from: clientIdRef.current,
+            to: viewerId,
+            candidate: event.candidate.toJSON(),
+          },
+        });
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "failed") {
+        setError("WebRTC ICE failed for a viewer. Check TURN server reachability.");
       }
     };
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    socket.emit("webrtc-offer", { to: viewerId, offer });
+
+    await channel.send({
+      type: "broadcast",
+      event: "webrtc-offer",
+      payload: { from: clientIdRef.current, to: viewerId, offer },
+    });
   };
 
   const pushStreamToAllViewers = async (stream: MediaStream | null) => {
     localStreamRef.current = stream;
-
     if (!stream) {
       peerConnectionsRef.current.forEach((pc) => pc.close());
       peerConnectionsRef.current.clear();
       return;
     }
-
-    const viewerIds = Array.from(peerConnectionsRef.current.keys());
-    if (viewerIds.length > 0) {
-      for (const viewerId of viewerIds) {
-        await createPeerForViewer(viewerId, stream);
-      }
+    for (const viewerId of Array.from(peerConnectionsRef.current.keys())) {
+      await createPeerForViewer(viewerId, stream);
     }
   };
 
@@ -103,11 +103,9 @@ function HostRoomContent() {
       URL.revokeObjectURL(fileUrlRef.current);
       fileUrlRef.current = null;
     }
-
     if (previewVideoRef.current) {
       previewVideoRef.current.srcObject = null;
     }
-
     setMode("off");
     await pushStreamToAllViewers(null);
   };
@@ -128,7 +126,7 @@ function HostRoomContent() {
       setMode("camera");
       await pushStreamToAllViewers(stream);
     } catch {
-      setError("ক্যামেরা বা মাইক্রোফোন চালু করা যায়নি (HTTPS বা অনুমতি চেক করুন)।");
+      setError("Camera or mic failed. Check HTTPS and browser permissions.");
     }
   };
 
@@ -146,85 +144,103 @@ function HostRoomContent() {
       fileVideo.muted = false;
       await fileVideo.play();
 
-      const captureEl = fileVideo as HTMLVideoElement & {
-        captureStream?: () => MediaStream;
-      };
-      const stream = captureEl.captureStream?.();
+      const stream = (fileVideo as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
       if (!stream) {
-        setError("এই ব্রাউজারে ভিডিও ফাইল captureStream সাপোর্ট করছে না।");
+        setError("captureStream is not supported on this browser.");
         return;
       }
-
       if (previewVideoRef.current) {
         previewVideoRef.current.srcObject = stream;
         await previewVideoRef.current.play().catch(() => {});
       }
-
       setMode("video");
       await pushStreamToAllViewers(stream);
     } catch {
-      setError("ভিডিও ফাইল লাইভ স্ট্রিমে পাঠানো যায়নি।");
+      setError("Could not stream this video file.");
     }
   };
 
   useEffect(() => {
-    const socket = io({ path: "/socket.io" });
-    socketRef.current = socket;
-
-    socket.on("connect", () => {
-      setStatus("Host Connected");
-      socket.emit("join-room", { roomId, role: "host" });
+    clientIdRef.current = `host-${crypto.randomUUID().slice(0, 8)}`;
+    const supabase = getSupabaseBrowserClient();
+    const channel = supabase.channel(`room:${roomId}`, {
+      config: { presence: { key: clientIdRef.current } },
     });
+    channelRef.current = channel;
 
-    socket.on("viewer-count", (count: number) => {
+    const recomputeViewers = () => {
+      const state = channel.presenceState<{ role?: string }>();
+      let count = 0;
+      Object.values(state).forEach((entries) => {
+        entries.forEach((entry) => {
+          if (entry.role === "viewer") count += 1;
+        });
+      });
       setViewerCount(count);
-    });
+    };
 
-    socket.on("new-comment", (comment: CommentItem) => {
-      setComments((prev) => [...prev, comment]);
-    });
-
-    socket.on("viewer-joined", async ({ viewerId }: { viewerId: string }) => {
-      if (!peerConnectionsRef.current.has(viewerId)) {
-        peerConnectionsRef.current.set(viewerId, new RTCPeerConnection());
-      }
-      if (localStreamRef.current) {
-        await createPeerForViewer(viewerId, localStreamRef.current);
-      }
-    });
-
-    socket.on(
-      "webrtc-answer",
-      async ({ from, answer }: { from: string; answer: RTCSessionDescriptionInit }) => {
-        const pc = peerConnectionsRef.current.get(from);
-        if (pc) {
-          await pc.setRemoteDescription(new RTCSessionDescription(answer));
+    channel
+      .on("presence", { event: "sync" }, recomputeViewers)
+      .on("broadcast", { event: "chat" }, ({ payload }) => {
+        setComments((prev) => [...prev, payload as CommentItem]);
+      })
+      .on("broadcast", { event: "viewer-ready" }, async ({ payload }) => {
+        const viewerId = (payload as { viewerId?: string })?.viewerId;
+        if (!viewerId) return;
+        if (!peerConnectionsRef.current.has(viewerId)) {
+          peerConnectionsRef.current.set(viewerId, new RTCPeerConnection(getRtcConfig()));
         }
-      }
-    );
-
-    socket.on(
-      "webrtc-ice",
-      async ({ from, candidate }: { from: string; candidate: RTCIceCandidateInit }) => {
-        const pc = peerConnectionsRef.current.get(from);
-        if (pc && candidate) {
-          await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        if (localStreamRef.current) {
+          await createPeerForViewer(viewerId, localStreamRef.current);
         }
-      }
-    );
+      })
+      .on("broadcast", { event: "webrtc-answer" }, async ({ payload }) => {
+        const { from, to, answer } = payload as {
+          from: string;
+          to: string;
+          answer: RTCSessionDescriptionInit;
+        };
+        if (to !== clientIdRef.current) return;
+        const pc = peerConnectionsRef.current.get(from);
+        if (pc) await pc.setRemoteDescription(new RTCSessionDescription(answer));
+      })
+      .on("broadcast", { event: "webrtc-ice" }, async ({ payload }) => {
+        const { from, to, candidate } = payload as {
+          from: string;
+          to: string;
+          candidate: RTCIceCandidateInit;
+        };
+        if (to !== clientIdRef.current || !candidate) return;
+        const pc = peerConnectionsRef.current.get(from);
+        if (pc) await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+      })
+      .subscribe(async (subStatus) => {
+        if (subStatus === "SUBSCRIBED") {
+          setStatus("Host Live (Supabase)");
+          await channel.track({ role: "host", name: "Host" });
+        }
+      });
 
     return () => {
-      stopAllSources();
-      socket.disconnect();
+      void stopAllSources();
+      void supabase.removeChannel(channel);
+      channelRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
 
-  const sendComment = (e: React.FormEvent) => {
+  const sendComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = commentInput.trim();
-    if (!text || !socketRef.current) return;
-    socketRef.current.emit("send-comment", { roomId, name: "Host", text });
+    if (!text || !channelRef.current) return;
+    const item: CommentItem = {
+      id: crypto.randomUUID(),
+      name: "Host",
+      text,
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    };
+    setComments((prev) => [...prev, item]);
+    await channelRef.current.send({ type: "broadcast", event: "chat", payload: item });
     setCommentInput("");
   };
 
@@ -249,50 +265,24 @@ function HostRoomContent() {
               {error}
             </div>
           )}
-
           <div className="relative flex-1 min-h-[280px] rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden flex items-center justify-center">
-            <video
-              ref={previewVideoRef}
-              autoPlay
-              playsInline
-              muted
-              className="w-full h-full object-contain bg-black"
-            />
+            <video ref={previewVideoRef} autoPlay playsInline muted className="w-full h-full object-contain bg-black" />
             {mode === "off" && (
-              <p className="absolute text-sm text-zinc-500">
-                ক্যামেরা চালু করুন অথবা লোকাল ভিডিও ফাইল সিলেক্ট করুন
-              </p>
+              <p className="absolute text-sm text-zinc-500">Start camera or select a video file</p>
             )}
           </div>
-
           <video ref={fileVideoRef} playsInline controls className="hidden" />
-
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={startCamera}
-              className="px-4 py-2.5 rounded-xl bg-white text-black text-sm font-medium flex items-center gap-2 hover:bg-zinc-200 transition"
-            >
+            <button type="button" onClick={startCamera} className="px-4 py-2.5 rounded-xl bg-white text-black text-sm font-medium flex items-center gap-2">
               {mode === "camera" ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
               Camera Live
             </button>
-
-            <label className="cursor-pointer px-4 py-2.5 rounded-xl bg-zinc-800 text-white text-sm font-medium flex items-center gap-2 hover:bg-zinc-700 transition">
+            <label className="cursor-pointer px-4 py-2.5 rounded-xl bg-zinc-800 text-white text-sm font-medium flex items-center gap-2">
               <Upload className="w-4 h-4" />
               Play Video File
-              <input
-                type="file"
-                accept="video/*"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
+              <input type="file" accept="video/*" onChange={handleFileUpload} className="hidden" />
             </label>
-
-            <button
-              type="button"
-              onClick={stopAllSources}
-              className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-medium flex items-center gap-2 hover:bg-red-700 transition"
-            >
+            <button type="button" onClick={() => void stopAllSources()} className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-sm font-medium flex items-center gap-2">
               <Square className="w-4 h-4" />
               Stop ({mode})
             </button>
@@ -304,7 +294,6 @@ function HostRoomContent() {
             <MessageSquare className="w-4 h-4 text-zinc-400" />
             Live Comments
           </div>
-
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {comments.map((c) => (
               <div key={c.id} className="space-y-0.5">
@@ -316,19 +305,14 @@ function HostRoomContent() {
               </div>
             ))}
           </div>
-
-          <form onSubmit={sendComment} className="p-3 border-t border-zinc-800 flex gap-2">
+          <form onSubmit={(e) => void sendComment(e)} className="p-3 border-t border-zinc-800 flex gap-2">
             <input
               value={commentInput}
               onChange={(e) => setCommentInput(e.target.value)}
-              placeholder="Host হিসেবে কমেন্ট লিখুন..."
-              className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm focus:outline-none focus:border-zinc-600"
+              placeholder="Comment as Host..."
+              className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm"
             />
-            <button
-              type="submit"
-              className="p-2 rounded-lg bg-white text-black hover:bg-zinc-200 transition"
-              aria-label="Send comment"
-            >
+            <button type="submit" className="p-2 rounded-lg bg-white text-black" aria-label="Send comment">
               <Send className="w-4 h-4" />
             </button>
           </form>
@@ -340,13 +324,7 @@ function HostRoomContent() {
 
 export default function HostRoomPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-dvh bg-black text-zinc-400 flex items-center justify-center p-6 text-sm">
-          Loading Host Studio...
-        </div>
-      }
-    >
+    <Suspense fallback={<div className="min-h-dvh bg-black text-zinc-400 flex items-center justify-center">Loading Host Studio...</div>}>
       <HostRoomContent />
     </Suspense>
   );
