@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { io, Socket } from "socket.io-client";
 import {
@@ -23,9 +23,12 @@ interface CommentItem {
 
 type SourceMode = "off" | "camera" | "video";
 
-export default function HostRoomPage() {
+function HostRoomContent() {
   const params = useParams<{ roomId: string }>();
-  const roomId = decodeURIComponent(params.roomId || "live-studio-1");
+  const rawRoomId = params?.roomId;
+  const roomId = decodeURIComponent(
+    Array.isArray(rawRoomId) ? rawRoomId[0] || "live-studio-1" : rawRoomId || "live-studio-1"
+  );
 
   const [mode, setMode] = useState<SourceMode>("off");
   const [viewerCount, setViewerCount] = useState(0);
@@ -35,7 +38,7 @@ export default function HostRoomPage() {
   const [commentInput, setCommentInput] = useState("");
 
   const socketRef = useRef<Socket | null>(null);
-  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());;
   const localStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -125,7 +128,7 @@ export default function HostRoomPage() {
       setMode("camera");
       await pushStreamToAllViewers(stream);
     } catch {
-      setError("ক্যামেরা বা মাইক্রোফোন চালু করা যায়নি (HTTPS বা অনুমতি চেক করুন)।");
+      setError("ক্যামেরা বা মাইক্রোফোন চালু করা যায়নি (HTTPS বা অনুমতি চেক করুন)।");
     }
   };
 
@@ -160,7 +163,7 @@ export default function HostRoomPage() {
       setMode("video");
       await pushStreamToAllViewers(stream);
     } catch {
-      setError("ভিডিও ফাইল লাইভ স্ট্রিমে পাঠানো যায়নি।");
+      setError("ভিডিও ফাইল লাইভ স্ট্রিমে পাঠানো যায়নি।");
     }
   };
 
@@ -332,5 +335,19 @@ export default function HostRoomPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+export default function HostRoomPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-dvh bg-black text-zinc-400 flex items-center justify-center p-6 text-sm">
+          Loading Host Studio...
+        </div>
+      }
+    >
+      <HostRoomContent />
+    </Suspense>
   );
 }

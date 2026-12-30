@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { io, Socket } from "socket.io-client";
 import { Users, MessageSquare, Send, Volume2, VolumeX } from "lucide-react";
@@ -12,9 +12,14 @@ interface CommentItem {
   time: string;
 }
 
-export default function WatchRoomPage() {
+function WatchRoomContent() {
   const params = useParams<{ roomId: string }>();
-  const roomId = decodeURIComponent(params.roomId || "live-studio-1");
+  const rawRoomId = params?.roomId;
+  const roomId = decodeURIComponent(
+    Array.isArray(rawRoomId)
+      ? rawRoomId[0] || "live-studio-1"
+      : rawRoomId || "live-studio-1"
+  );
 
   const [viewerName, setViewerName] = useState("Viewer");
   const [viewerCount, setViewerCount] = useState(0);
@@ -53,7 +58,13 @@ export default function WatchRoomPage() {
 
     socket.on(
       "webrtc-offer",
-      async ({ from, offer }: { from: string; offer: RTCSessionDescriptionInit }) => {
+      async ({
+        from,
+        offer,
+      }: {
+        from: string;
+        offer: RTCSessionDescriptionInit;
+      }) => {
         pcRef.current?.close();
         const pc = new RTCPeerConnection();
         pcRef.current = pc;
@@ -86,7 +97,9 @@ export default function WatchRoomPage() {
       "webrtc-ice",
       async ({ candidate }: { from: string; candidate: RTCIceCandidateInit }) => {
         if (pcRef.current && candidate) {
-          await pcRef.current.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+          await pcRef.current
+            .addIceCandidate(new RTCIceCandidate(candidate))
+            .catch(() => {});
         }
       }
     );
@@ -147,7 +160,11 @@ export default function WatchRoomPage() {
               onClick={toggleMute}
               className="absolute bottom-4 right-4 px-3 py-2 rounded-lg bg-black/75 border border-zinc-700 text-xs flex items-center gap-1.5 hover:bg-black"
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {muted ? (
+                <VolumeX className="w-4 h-4" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
               {muted ? "Unmute" : "Muted"}
             </button>
           </div>
@@ -172,7 +189,9 @@ export default function WatchRoomPage() {
             {comments.map((c) => (
               <div key={c.id} className="space-y-0.5">
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-medium text-zinc-200">{c.name}</span>
+                  <span className="text-xs font-medium text-zinc-200">
+                    {c.name}
+                  </span>
                   <span className="text-[10px] text-zinc-500">{c.time}</span>
                 </div>
                 <p className="text-sm text-zinc-300 break-words">{c.text}</p>
@@ -180,7 +199,10 @@ export default function WatchRoomPage() {
             ))}
           </div>
 
-          <form onSubmit={sendComment} className="p-3 border-t border-zinc-800 flex gap-2">
+          <form
+            onSubmit={sendComment}
+            className="p-3 border-t border-zinc-800 flex gap-2"
+          >
             <input
               value={commentInput}
               onChange={(e) => setCommentInput(e.target.value)}
@@ -198,5 +220,19 @@ export default function WatchRoomPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+export default function WatchRoomPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-dvh bg-black text-zinc-400 flex items-center justify-center p-6 text-sm">
+          Loading Watch Room...
+        </div>
+      }
+    >
+      <WatchRoomContent />
+    </Suspense>
   );
 }
