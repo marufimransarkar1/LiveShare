@@ -84,7 +84,7 @@ export default function LiveStreamStudio() {
   // Refs for WebRTC & streams
   const peerRef = useRef<Peer | null>(null);
   const dataConnsRef = useRef(new Map<string, DataConnection>());
-const mediaCallsRef = useRef(new Map<string, MediaConnection>());
+  const mediaCallsRef = useRef(new Map<string, MediaConnection>());
   const localCamStreamRef = useRef<MediaStream | null>(null);
   const localScreenStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -131,7 +131,7 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
   // Hydrate initial timestamp & read ?room= query param
   useEffect(() => {
     setMessages((prev) =>
-      prev.map((m) => (m.id === "welcome" ? { ...m, time: getTimeNow() } : m))
+      prev.map((m) => (m.id === "welcome" ? { ...m, time: getTimeNow() } : m)),
     );
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get("room");
@@ -209,7 +209,9 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
 
   const callAllViewers = (streamOverride?: MediaStream | null) => {
     const stream =
-      streamOverride !== undefined ? streamOverride : getActiveBroadcastStream();
+      streamOverride !== undefined
+        ? streamOverride
+        : getActiveBroadcastStream();
     if (!peerRef.current || !stream) return;
 
     dataConnsRef.current.forEach((_conn, viewerId) => {
@@ -319,7 +321,10 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
 
         conn.on("open", () => {
           setStatus("Connected to Host");
-          addMessage("System", "Connected! Waiting for host video or screen share...");
+          addMessage(
+            "System",
+            "Connected! Waiting for host video or screen share...",
+          );
         });
 
         conn.on("data", (data: unknown) => {
@@ -655,7 +660,9 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs text-zinc-400 hidden sm:inline">{status}</span>
+          <span className="text-xs text-zinc-400 hidden sm:inline">
+            {status}
+          </span>
           <button
             type="button"
             onClick={() => setMobileDrawerOpen((v) => !v)}
@@ -722,7 +729,9 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
                       ? "bg-zinc-900 border-zinc-700 hover:bg-zinc-800"
                       : "bg-red-600 border-red-500 hover:bg-red-700"
                   }`}
-                  aria-label={micEnabled ? "Mute microphone" : "Unmute microphone"}
+                  aria-label={
+                    micEnabled ? "Mute microphone" : "Unmute microphone"
+                  }
                 >
                   {micEnabled ? (
                     <Mic className="w-5 h-5" />
@@ -756,7 +765,9 @@ const mediaCallsRef = useRef(new Map<string, MediaConnection>());
                       ? "bg-emerald-600 border-emerald-500 hover:bg-emerald-700"
                       : "bg-zinc-900 border-zinc-700 hover:bg-zinc-800"
                   }`}
-                  aria-label={screenSharing ? "Stop screen share" : "Share screen"}
+                  aria-label={
+                    screenSharing ? "Stop screen share" : "Share screen"
+                  }
                 >
                   {screenSharing ? (
                     <MonitorOff className="w-5 h-5" />

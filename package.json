@@ -9,11 +9,13 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "lucide-react": "^1.96.0",
+    "lucide-react": "^1.97.0",
     "next": "16.5.3",
     "peerjs": "^1.5.5",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
