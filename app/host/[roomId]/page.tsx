@@ -1,12 +1,6 @@
 "use client";
 
-import React, {
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
@@ -46,7 +40,7 @@ function HostRoomContent() {
   const roomId = decodeURIComponent(
     Array.isArray(rawRoomId)
       ? rawRoomId[0] || "live-studio-1"
-      : rawRoomId || "live-studio-1",
+      : rawRoomId || "live-studio-1"
   );
 
   const clientIdRef = useRef<string>("");
@@ -73,12 +67,10 @@ function HostRoomContent() {
       if (!queue || queue.length === 0) return;
       pendingIceRef.current.set(viewerId, []);
       for (const candidate of queue) {
-        await pc
-          .addIceCandidate(new RTCIceCandidate(candidate))
-          .catch(() => {});
+        await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
       }
     },
-    [],
+    []
   );
 
   const createPeerForViewer = useCallback(
@@ -117,7 +109,7 @@ function HostRoomContent() {
       pc.oniceconnectionstatechange = () => {
         if (pc.iceConnectionState === "failed") {
           setError(
-            "WebRTC ICE failed for a viewer. Configure a TURN server if testing across networks.",
+            "WebRTC ICE failed for a viewer. Configure a TURN server if testing across networks."
           );
         }
       };
@@ -131,11 +123,11 @@ function HostRoomContent() {
         payload: { from: clientIdRef.current, to: viewerId, offer },
       });
     },
-    [],
+    []
   );
 
   const pushStreamToAllViewers = useCallback(
-    async (stream: MediaStream | null) => {
+    async (stream: MediaStream | null, nextMode: SourceMode) => {
       localStreamRef.current = stream;
 
       if (!stream) {
@@ -165,11 +157,17 @@ function HostRoomContent() {
         });
       }
 
+      await channelRef.current?.send({
+        type: "broadcast",
+        event: "stream-live",
+        payload: { from: clientIdRef.current, mode: nextMode },
+      });
+
       for (const viewerId of viewerIds) {
         await createPeerForViewer(viewerId, stream);
       }
     },
-    [createPeerForViewer],
+    [createPeerForViewer]
   );
 
   const stopAllSources = useCallback(async () => {
@@ -190,7 +188,7 @@ function HostRoomContent() {
     }
 
     setMode("off");
-    await pushStreamToAllViewers(null);
+    await pushStreamToAllViewers(null, "off");
   }, [pushStreamToAllViewers]);
 
   const startCamera = async () => {
@@ -207,11 +205,9 @@ function HostRoomContent() {
         await previewVideoRef.current.play().catch(() => {});
       }
       setMode("camera");
-      await pushStreamToAllViewers(stream);
+      await pushStreamToAllViewers(stream, "camera");
     } catch {
-      setError(
-        "Camera or mic permission denied (check HTTPS and permissions).",
-      );
+      setError("Camera or mic permission denied (check HTTPS and permissions).");
     }
   };
 
@@ -233,8 +229,8 @@ function HostRoomContent() {
         captureStream?: () => MediaStream;
       };
       const stream = captureEl.captureStream?.();
-      if (!stream) {
-        setError("captureStream is not supported on this browser.");
+      if (!stream || stream.getVideoTracks().length === 0) {
+        setError("captureStream is not supported or has no video tracks on this browser.");
         return;
       }
 
@@ -244,7 +240,7 @@ function HostRoomContent() {
       }
 
       setMode("video");
-      await pushStreamToAllViewers(stream);
+      await pushStreamToAllViewers(stream, "video");
     } catch {
       setError("Could not stream this video file.");
     }
@@ -322,9 +318,7 @@ function HostRoomContent() {
           pendingIceRef.current.set(from, queue);
           return;
         }
-        await pc
-          .addIceCandidate(new RTCIceCandidate(candidate))
-          .catch(() => {});
+        await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
       })
       .subscribe(async (subStatus, err) => {
         if (subStatus === "SUBSCRIBED") {
@@ -334,6 +328,9 @@ function HostRoomContent() {
             clientId: clientIdRef.current,
             name: "Host",
           });
+          if (localStreamRef.current) {
+            await pushStreamToAllViewers(localStreamRef.current, mode);
+          }
         } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
           setStatus(`Realtime ${subStatus}`);
           if (err) setError(err.message);
@@ -345,7 +342,7 @@ function HostRoomContent() {
       void supabase.removeChannel(channel);
       channelRef.current = null;
     };
-  }, [roomId, createPeerForViewer, flushPendingIce, stopAllSources]);
+  }, [roomId, createPeerForViewer, flushPendingIce, pushStreamToAllViewers, stopAllSources, mode]);
 
   const copyWatchLink = () => {
     const url = `${window.location.origin}/watch/${encodeURIComponent(roomId)}`;
@@ -378,9 +375,7 @@ function HostRoomContent() {
       <header className="min-h-14 border-b border-zinc-800 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-zinc-950">
         <div className="flex items-center gap-2 min-w-0">
           <Radio className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="font-semibold text-sm truncate">
-            Host — {roomId}
-          </span>
+          <span className="font-semibold text-sm truncate">Host — {roomId}</span>
           <span className="text-xs text-zinc-400 hidden sm:inline">
             ({status})
           </span>

@@ -33,6 +33,7 @@ function WatchRoomContent() {
   const channelRef = useRef<RealtimeChannel | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const hasOfferRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -40,13 +41,31 @@ function WatchRoomContent() {
   const [viewerCount, setViewerCount] = useState(0);
   const [status, setStatus] = useState("Waiting for host...");
   const [muted, setMuted] = useState(true);
+  const [streamTick, setStreamTick] = useState(0);
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [commentInput, setCommentInput] = useState("");
+
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = remoteStreamRef.current;
+    if (!video || !stream) return;
+
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    video.muted = muted;
+    void video.play().catch(() => {
+      video.muted = true;
+      setMuted(true);
+      void video.play().catch(() => {});
+    });
+  }, [streamTick, muted]);
 
   useEffect(() => {
     clientIdRef.current = `viewer-${crypto.randomUUID().slice(0, 8)}`;
     hasOfferRef.current = false;
     pendingIceRef.current = [];
+    remoteStreamRef.current = null;
 
     let supabase;
     try {
@@ -65,14 +84,31 @@ function WatchRoomContent() {
     channelRef.current = channel;
 
     let retryTimer: number | null = null;
+    let stopRetryTimer: number | null = null;
 
     const announceReady = () => {
-      if (hasOfferRef.current) return;
       void channel.send({
         type: "broadcast",
         event: "viewer-ready",
         payload: { viewerId: clientIdRef.current },
       });
+    };
+
+    const startRetryLoop = () => {
+      if (retryTimer) window.clearInterval(retryTimer);
+      if (stopRetryTimer) window.clearTimeout(stopRetryTimer);
+      announceReady();
+      retryTimer = window.setInterval(() => {
+        if (!hasOfferRef.current) {
+          announceReady();
+        }
+      }, 2500);
+      stopRetryTimer = window.setTimeout(() => {
+        if (retryTimer) {
+          window.clearInterval(retryTimer);
+          retryTimer = null;
+        }
+      }, 25000);
     };
 
     const flushPendingIce = async (pc: RTCPeerConnection) => {
@@ -105,13 +141,20 @@ function WatchRoomContent() {
           setComments((prev) => [...prev, payload as CommentItem]);
         }
       })
+      .on("broadcast", { event: "stream-live" }, () => {
+        hasOfferRef.current = false;
+        setStatus("Host started stream — connecting...");
+        startRetryLoop();
+      })
       .on("broadcast", { event: "host-stopped" }, () => {
         hasOfferRef.current = false;
         pcRef.current?.close();
         pcRef.current = null;
+        remoteStreamRef.current = null;
         if (videoRef.current) {
           videoRef.current.srcObject = null;
         }
+        setStreamTick((t) => t + 1);
         setStatus("Host stopped streaming");
       })
       .on("broadcast", { event: "webrtc-offer" }, async ({ payload }) => {
@@ -134,14 +177,19 @@ function WatchRoomContent() {
         pcRef.current = pc;
 
         pc.ontrack = (event) => {
-          const [stream] = event.streams;
-          if (videoRef.current && stream) {
-            videoRef.current.srcObject = stream;
-            videoRef.current.muted = true;
-            setMuted(true);
-            void videoRef.current.play().catch(() => {});
-            setStatus("Live");
-          }
+          const stream =
+            event.streams[0] ??
+            (() => {
+              const fallback = remoteStreamRef.current ?? new MediaStream();
+              if (!fallback.getTracks().some((t) => t.id === event.track.id)) {
+                fallback.addTrack(event.track);
+              }
+              return fallback;
+            })();
+
+          remoteStreamRef.current = stream;
+          setStreamTick((t) => t + 1);
+          setStatus("Live");
         };
 
         pc.onicecandidate = (event) => {
@@ -163,6 +211,12 @@ function WatchRoomContent() {
             setStatus("ICE failed — TURN needed");
           } else if (pc.iceConnectionState === "disconnected") {
             setStatus("Reconnecting...");
+          } else if (
+            pc.iceConnectionState === "connected" ||
+            pc.iceConnectionState === "completed"
+          ) {
+            setStreamTick((t) => t + 1);
+            setStatus("Live");
           }
         };
 
@@ -200,14 +254,7 @@ function WatchRoomContent() {
             clientId: clientIdRef.current,
             name: "Viewer",
           });
-          announceReady();
-          retryTimer = window.setInterval(announceReady, 2500);
-          window.setTimeout(() => {
-            if (retryTimer) {
-              window.clearInterval(retryTimer);
-              retryTimer = null;
-            }
-          }, 25000);
+          startRetryLoop();
         } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
           setStatus(
             `Realtime ${subStatus.toLowerCase()}${err ? `: ${err.message}` : ""}`
@@ -217,8 +264,10 @@ function WatchRoomContent() {
 
     return () => {
       if (retryTimer) window.clearInterval(retryTimer);
+      if (stopRetryTimer) window.clearTimeout(stopRetryTimer);
       pcRef.current?.close();
       pcRef.current = null;
+      remoteStreamRef.current = null;
       void supabase.removeChannel(channel);
       channelRef.current = null;
     };
@@ -276,6 +325,11 @@ function WatchRoomContent() {
               autoPlay
               playsInline
               muted={muted}
+              onCanPlay={() => {
+                if (videoRef.current) {
+                  void videoRef.current.play().catch(() => {});
+                }
+              }}
               className="w-full h-full object-contain bg-black"
             />
             <button
