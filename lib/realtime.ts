@@ -12,34 +12,25 @@ function parseUrls(raw?: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * Returns a singleton browser Supabase client using the publishable key
- * (with legacy anon key fallback for compatibility).
- */
 export function getSupabaseBrowserClient(): SupabaseClient {
   if (supabaseClient) return supabaseClient;
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const publishableKey = (
+  const key = (
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   )?.trim();
 
-  if (!url || !publishableKey) {
+  if (!url || !key) {
     throw new Error(
       "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
     );
   }
 
-  supabaseClient = createClient(url, publishableKey);
+  supabaseClient = createClient(url, key);
   return supabaseClient;
 }
 
-/**
- * Builds RTCConfiguration for RTCPeerConnection.
- * Supabase does not provide RTC/TURN credentials; STUN is included by default
- * and TURN/TURNS servers are appended when NEXT_PUBLIC_TURN_* env vars are set.
- */
 export function getRtcConfig(): RTCConfiguration {
   const stunUrls = parseUrls(process.env.NEXT_PUBLIC_STUN_URLS);
   const iceServers: RTCIceServer[] = [
@@ -47,7 +38,10 @@ export function getRtcConfig(): RTCConfiguration {
       urls:
         stunUrls.length > 0
           ? stunUrls
-          : ["stun:stun.l.google.com:19302", "stun:global.stun.twilio.com:3478"],
+          : [
+              "stun:stun.l.google.com:19302",
+              "stun:global.stun.twilio.com:3478",
+            ],
     },
   ];
 
